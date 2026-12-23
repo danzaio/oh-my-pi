@@ -574,6 +574,24 @@ describe("AuthStorage usage cache: explicit invalidation", () => {
 		expect(storage.usage.authRejection(provider.id, 1)).toBeUndefined();
 	});
 
+	it("does not revive a rejection when an older client already cached a successful report", async () => {
+		const provider = openaiCodexUsageProvider;
+		let status = 403;
+		const usageFetch = routedFetch(() => new Response(null, { status }));
+		const row = { ...oauthRow(1, "a@example.com"), provider: provider.id };
+		const { store, storage } = await setup({ provider, usageFetch }, [row]);
+		await storage.usage.reports();
+		expect(storage.usage.authRejection(provider.id, 1)).toBe(403);
+
+		// Previous clients wrote the recovered report without deleting the expired failure.
+		expireCachePayloads(store);
+		const key = `${provider.cacheVersion}:${provider.id}:default:oauth|account:account-1|email:a@example.com`;
+		seedCache(store, key, { provider: provider.id, fetchedAt: Date.now(), limits: [] }, 1);
+		status = 503;
+		expect(await storage.usage.reports()).toHaveLength(1);
+		expect(storage.usage.authRejection(provider.id, 1)).toBeUndefined();
+	});
+
 	it("shares an in-flight failure across invalidation and concurrent usage consumers", async () => {
 		const { provider, started, release, state } = gatedProvider();
 		const { storage } = await setup({ provider });

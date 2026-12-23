@@ -626,7 +626,8 @@ export class UsageService implements UsageApi {
 			// Read the current cache, not the snapshot at probe start. A reset
 			// can preserve unaffected windows while another account gets blocked.
 			const retainLastGood = providerImpl?.retainLastGoodOnFailure !== false;
-			const lastGood = retainLastGood ? this.#deps.cache.lastGood(cacheKey) : null;
+			const previousReport = this.#deps.cache.lastGood(cacheKey);
+			const lastGood = retainLastGood ? previousReport : null;
 			const failureBackoffMs = providerImpl?.failureBackoffMs ?? USAGE_FAILURE_BACKOFF_MS;
 			const backoffJitter = failureBackoffMs * (Math.random() * 0.5 - 0.25);
 			const coolDown = Date.now() + failureBackoffMs + backoffJitter;
@@ -635,10 +636,10 @@ export class UsageService implements UsageApi {
 			// A confirmed reset is the exception: the old failure cannot suppress
 			// the first post-reset probe.
 			if (recoveryEpoch === this.#deps.cache.recoveryEpoch(request.provider)) {
-				// A timeout or 5xx says nothing about an earlier rejection. Another
-				// process may have cleared it while this probe was in flight.
-				const reason = result ?? this.#deps.cache.get<number | null>(failureKey)?.value ?? null;
-				this.#deps.cache.set(failureKey, { value: reason, expiresAt: coolDown });
+				// A rejection purges the report. A report written since then means
+				// recovery, even if an older client left the expired rejection behind.
+				const reason = result ?? (previousReport ? null : this.#deps.cache.get<number | null>(failureKey)?.value);
+				this.#deps.cache.set(failureKey, { value: reason ?? null, expiresAt: coolDown });
 			}
 			if (!invalidated) this.#deps.cache.set(cacheKey, { value: lastGood, expiresAt: coolDown });
 			return lastGood;
