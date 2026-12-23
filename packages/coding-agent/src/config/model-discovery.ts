@@ -1022,25 +1022,26 @@ function collectModalities(values: readonly unknown[]): Set<string> {
 }
 
 /**
- * Read image-input support from an OpenAI-compatible `/v1/models` row. Handles
- * direct `input` arrays, Synthetic-style top-level `input_modalities`, and
- * OpenRouter-style `architecture.input_modalities`; returns undefined when none
- * is present so the bundled reference (or the `["text"]` default) can take over.
+ * Read image-input support from an OpenAI-compatible `/v1/models` row.
+ * TensorFold's `input_types` is a fallback: it must not widen an explicit
+ * text-only list. Silent rows still fall back to the bundled reference.
  */
 function extractOpenAIModelsListInputCapabilities(item: {
 	input?: unknown;
 	input_modalities?: unknown;
+	input_types?: unknown;
 	architecture?: unknown;
 	metadata?: unknown;
 }): ("text" | "image")[] | undefined {
 	const architecture = isRecord(item.architecture) ? item.architecture : undefined;
 	const metadata = isRecord(item.metadata) ? item.metadata : undefined;
-	const modalities = collectModalities([
+	let modalities = collectModalities([
 		item.input,
 		item.input_modalities,
 		architecture?.input_modalities,
 		metadata?.input_modalities,
 	]);
+	if (modalities.size === 0) modalities = collectModalities([item.input_types]);
 	if (modalities.size === 0) return undefined;
 	return modalities.has("image") ? ["text", "image"] : ["text"];
 }
@@ -1286,6 +1287,7 @@ export async function discoverOpenAIModelsList(
 						top_provider?: unknown;
 						input?: unknown;
 						input_modalities?: unknown;
+						input_types?: unknown;
 						output?: unknown;
 						output_modalities?: unknown;
 						architecture?: unknown;
@@ -1578,6 +1580,7 @@ export async function discoverProxyModels(
 					top_provider?: unknown;
 					input?: unknown;
 					input_modalities?: unknown;
+					input_types?: unknown;
 					architecture?: unknown;
 					metadata?: unknown;
 					supported_reasoning_levels?: unknown;
@@ -1626,10 +1629,7 @@ export async function discoverProxyModels(
 			reference?.name ??
 			stripBracketedModelIdAffixes(id) ??
 			id;
-		// Same row shapes the generic list discovery reads: Synthetic-style
-		// `input_modalities`, OpenRouter-style `architecture.input_modalities`,
-		// and a flat `input` array. Keep the bundled reference as the fallback so
-		// silent rows behave exactly as before.
+		// Use the same advertised inputs and bundled fallback as generic list discovery.
 		const input = extractOpenAIModelsListInputCapabilities(item) ?? reference?.input ?? ["text"];
 		const limits = isRecord(item.limits) ? item.limits : undefined;
 		const reportedMaxTokens = advertisedOutputTokenLimit(item, limits);

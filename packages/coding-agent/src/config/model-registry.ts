@@ -3833,6 +3833,8 @@ export class ModelRegistry {
 			return resolveOllamaModelCacheProviderId(providerConfig.provider, providerConfig.baseUrl);
 		}
 		const reasoning = providerConfig.discovery.advertisedReasoning === false ? "advertised-off-" : "";
+		// List v11, proxy v9, LM Studio v3 and LiteLLM rich-v12 retire `/v1/models`
+		// rows cached as text-only before discovery read `input_types`.
 		if (providerConfig.discovery.type === "openai-models-list") {
 			// context-v3 invalidates rows cached before server-advertised input
 			// modalities were parsed from `/v1/models`; warm v2 rows pinned
@@ -3864,7 +3866,7 @@ export class ModelRegistry {
 			// cached from the `/v1`-injected URL can hold a different (smaller)
 			// model set and must never satisfy a bare provider's cache read.
 			const bare = providerConfig.discovery.injectV1 === false ? "bare-" : "";
-			return `${providerConfig.provider}:openai-models-list-${bare}${reasoning}context-v10`;
+			return `${providerConfig.provider}:openai-models-list-${bare}${reasoning}context-v11`;
 		}
 		if (providerConfig.discovery.type === "proxy") {
 			// proxy-v2 invalidates rows cached before a proxy row's advertised
@@ -3877,14 +3879,14 @@ export class ModelRegistry {
 			// context-v8 invalidates rows cached before a row's flat
 			// `context_window` was read or that borrowed another provider's
 			// effort pin, as context-v10 does for openai-models-list above.
-			return `${providerConfig.provider}:proxy-v2-${reasoning}context-v8`;
+			return `${providerConfig.provider}:proxy-v2-${reasoning}context-v9`;
 		}
 		if (providerConfig.discovery.type === "lm-studio") {
 			// LM Studio rows go through the openai-models-list parser. context-v2
 			// invalidates rows cached before a row's flat `context_window` was
 			// read or that borrowed another provider's effort pin; the opt-out
 			// splits off as above.
-			return `${providerConfig.provider}:lm-studio-${reasoning}context-v2`;
+			return `${providerConfig.provider}:lm-studio-${reasoning}context-v3`;
 		}
 		if (providerConfig.discovery.type === "litellm") {
 			// rich-v11 invalidates rows that borrowed another provider's
@@ -3902,7 +3904,7 @@ export class ModelRegistry {
 			// runner; rich-v5 filtered known non-conversational modes. Bump this
 			// namespace alongside the catalog package's `litellm:rich-vN` when
 			// discovery behavior changes.
-			return `${providerConfig.provider}:litellm-rich-v11`;
+			return `${providerConfig.provider}:litellm-rich-v12`;
 		}
 		return providerConfig.provider;
 	}

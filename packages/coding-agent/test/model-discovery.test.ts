@@ -1904,10 +1904,25 @@ describe("ModelRegistry runtime discovery", () => {
 		const baseUrl = "https://proxy.example/v1";
 		writeRawModelsJson({ "cached-proxy": provider(baseUrl, { type: "proxy", advertisedReasoning }) });
 		const bundled = getBundledModels("openai")[0];
-		cacheModels(`cached-proxy:proxy-v2-${advertisedReasoning ? "" : "advertised-off-"}context-v8`, [
+		cacheModels(`cached-proxy:proxy-v2-${advertisedReasoning ? "" : "advertised-off-"}context-v9`, [
 			{ ...bundled, provider: "cached-proxy", baseUrl, id: "offline-only" },
 		]);
 		expect(newRegistry().find("cached-proxy", "offline-only")?.baseUrl).toBe(baseUrl);
+	});
+
+	test.each([
+		["openai-models-list", "gw:openai-models-list-context-v10"],
+		["proxy", "gw:proxy-v2-context-v8"],
+		["lm-studio", "gw:lm-studio-context-v2"],
+		["litellm", "gw:litellm-rich-v11"],
+	] as const)("%s refetches text-only rows cached before input_types was read", async (type, oldKey) => {
+		writeRawModelsJson({ gw: provider(CUSTOM, type) });
+		cacheModels(oldKey, [localModel("gw", "vision", { api: "openai-completions", baseUrl: CUSTOM })]);
+		const registry = newRegistry(
+			routes({ [`${CUSTOM}/models`]: { data: [{ id: "vision", input_types: ["text", "image"] }] } }),
+		);
+		await registry.refreshProvider("gw", "online-if-uncached");
+		expect(registry.find("gw", "vision")?.input).toEqual(["text", "image"]);
 	});
 
 	test("configured litellm fallback refetches rows cached before a flat context_window was read", async () => {
@@ -2589,6 +2604,18 @@ describe("ModelRegistry runtime discovery", () => {
 			low: ["text"],
 			medium: ["text"],
 		});
+	});
+
+	test("uses input_types for image support only when existing modality fields are silent", async () => {
+		const vision = ["text", "image"];
+		const registry = await discoverGateway("openai-models-list", [
+			{ id: "advertised", input_types: vision },
+			{ id: "text-only", input: ["text"], input_types: vision },
+			{ id: "nested", metadata: { input_modalities: vision }, input_types: ["text"] },
+		]);
+		expect(registry.find("gw", "advertised")?.input).toEqual(["text", "image"]);
+		expect(registry.find("gw", "text-only")?.input).toEqual(["text"]);
+		expect(registry.find("gw", "nested")?.input).toEqual(["text", "image"]);
 	});
 
 	function rosterFor(registry: ModelRegistry, kind: ModelKind) {
