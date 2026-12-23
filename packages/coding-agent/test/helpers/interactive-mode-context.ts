@@ -380,6 +380,7 @@ export function createInteractiveModeContext(overrides: ContextOverrides = {}): 
 		},
 		commandSession: () => viewSession ?? session,
 		sessionManager,
+		collabController: { onHost: () => () => {}, resumeAfterGuest: () => {} },
 		focusedAgentId: undefined,
 		settings: contextSettings,
 		mcpManager: undefined,

@@ -798,32 +798,37 @@ export class ExtensionUiController {
 	/**
 	 * Race a local dialog against its collab-guest mirror: the first answer (a guest cancel included)
 	 * wins and aborts the other side. A guest `unavailable` is not an answer: the local dialog (the
-	 * host user may be mid-keystroke in it) keeps running and its result is returned.
+	 * host user may be mid-keystroke in it) keeps running and its result is returned. A room that
+	 * opens for the session while the dialog waits gets the question too.
 	 */
 	async #raceGuest<T>(
 		signal: AbortSignal | undefined,
 		local: (signal: AbortSignal | undefined) => Promise<T | undefined>,
 		remote: (host: CollabHost, signal: AbortSignal) => Promise<GuestResult<T | undefined>> | null,
 	): Promise<T | undefined> {
-		const host = this.ctx.collabHost;
 		const remoteAbort = new AbortController();
-		const remoteResult = host ? remote(host, linkedSignal(signal, remoteAbort)) : null;
-		if (!remoteResult) return local(signal);
 		const localAbort = new AbortController();
-		const localWinner = local(linkedSignal(signal, localAbort)).then(value => ({ remote: false, value }));
-		const winner = await Promise.race([
-			localWinner,
-			remoteResult.then(result =>
-				result.kind === "unavailable"
-					? localWinner
-					: {
-							remote: true,
-							value: result.kind === "answered" ? result.value : undefined,
-						},
-			),
-		]);
-		(winner.remote ? localAbort : remoteAbort).abort();
-		return winner.value;
+		const remoteSignal = linkedSignal(signal, remoteAbort);
+		const guest = Promise.withResolvers<{ remote: true; value: T | undefined }>();
+		const mirror = (host: CollabHost): void => {
+			void remote(host, remoteSignal)?.then(result => {
+				if (result.kind === "unavailable") return;
+				guest.resolve({ remote: true, value: result.kind === "answered" ? result.value : undefined });
+			}, guest.reject);
+		};
+		const sessionId = this.ctx.sessionManager.getSessionId();
+		const offHost = this.ctx.collabController.onHost(host => {
+			if (host.sessionId === sessionId) mirror(host);
+		});
+		try {
+			if (this.ctx.collabHost) mirror(this.ctx.collabHost);
+			const answered = local(linkedSignal(signal, localAbort)).then(value => ({ remote: false, value }));
+			const winner = await Promise.race([answered, guest.promise]);
+			(winner.remote ? localAbort : remoteAbort).abort();
+			return winner.value;
+		} finally {
+			offHost();
+		}
 	}
 
 	/** Race a single local prompt against the same prompt mirrored to collab guests. */

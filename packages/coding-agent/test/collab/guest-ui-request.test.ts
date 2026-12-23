@@ -487,6 +487,31 @@ describe("guest ask room ownership", () => {
 	});
 });
 
+it("does not mirror an open question to a room of the next session", async () => {
+	const rooms = new Set<(host: CollabHost) => void>();
+	let sessionId = "asking";
+	const ctx = askContext();
+	ctx.sessionManager.getSessionId = () => sessionId;
+	ctx.collabController.onHost = listener => {
+		rooms.add(listener);
+		return () => rooms.delete(listener);
+	};
+	const abort = new AbortController();
+	const result = new ExtensionUiController(ctx).showAskDialog(
+		[{ id: "q", question: "Private question?", options: [{ label: "Alpha" }] }],
+		{ signal: abort.signal },
+	);
+	sessionId = "next";
+	const next = new CollabHost(ctx);
+	defer(() => next.stop("test done"));
+	expect(rooms.size).toBe(1);
+	for (const opened of rooms) opened(next);
+	expect(next.inputRequired).toBe(false);
+	abort.abort();
+	await result;
+	expect(rooms.size).toBe(0);
+});
+
 describe("guest ask dialog mapping", () => {
 	it("offers Next before anything is checked and submits the empty answer", async () => {
 		const publish = spyOn(registry, "publishCollabHost");

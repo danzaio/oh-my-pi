@@ -42,7 +42,7 @@ export const cleanseHelp = {
 
 export const collabHelp = {
 	description:
-		"List active local Collab host metadata without URLs; use collab link <instanceId|pid> to retrieve a control link (--view for view-only)",
+		"List active local Collab host metadata without URLs; use collab link <instanceId|pid> to retrieve a control link (--view for view-only), or collab all to share every session with one link",
 } satisfies CommandMetadata;
 
 export const clipHelp = {

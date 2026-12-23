@@ -12,6 +12,7 @@ import type {
 	BusChannel,
 	CollabUiRequest,
 	GuestFrame,
+	LobbyHostFrame,
 	Participant,
 	TranscriptFileIdentity,
 	AgentSnapshot as WireAgentSnapshot,
@@ -20,6 +21,7 @@ import {
 	DEFAULT_RELAY_URL,
 	ENVELOPE_HEADER_LENGTH,
 	formatCollabLink,
+	formatLobbyLink,
 	isLocalRelayHostname,
 	normalizeRelayOrigin,
 	ROOM_ID_BYTES,
@@ -117,7 +119,7 @@ export type CollabFrame =
 
 declare const encodedFrameBrand: unique symbol;
 
-/** A `CollabFrame`'s JSON form, produced only by the encoders below. */
+/** A frame's JSON form, produced only by the encoders below. */
 export type EncodedFrame = string & { readonly [encodedFrameBrand]: true };
 
 /**
@@ -148,6 +150,10 @@ function encodedFrame(json: string): EncodedFrame {
 }
 
 export function encodeFrame(frame: CollabFrame): EncodedFrame {
+	return encodedFrame(JSON.stringify(frame));
+}
+
+export function encodeLobbyFrame(frame: LobbyHostFrame): EncodedFrame {
 	return encodedFrame(JSON.stringify(frame));
 }
 
@@ -212,4 +218,16 @@ export function formatCollabWebLink(
 	webUrl?: string,
 ): string {
 	return `${normalizeCollabWebBaseUrl(relayUrl, webUrl)}/#${formatCollabLink(relayUrl, roomId, key, writeToken)}`;
+}
+
+/** {@link formatCollabWebLink} for a lobby room: the browser lists the computer's sessions instead of joining one. */
+export function formatLobbyWebLink(
+	relayUrl: string,
+	roomId: string,
+	key: Uint8Array,
+	writeToken?: Uint8Array,
+	webUrl?: string,
+): string {
+	const link = formatLobbyLink(formatCollabLink(relayUrl, roomId, key, writeToken));
+	return `${normalizeCollabWebBaseUrl(relayUrl, webUrl)}/#${link}`;
 }

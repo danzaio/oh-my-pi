@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `/collab all` and `omp collab all`: one link and QR code to every omp session on the computer, made for a phone. The page shows which sessions need you, and you can enter one, answer or prompt it, and switch to another; `/collab all view` prints a watch-only link and `/collab all stop` revokes both.
+
+### Fixed
+
+- A question, approval, or plan review already on screen when a session starts being shared can now be answered by guests.
+
 ## [19.8.11] - 2026-12-23
 
 ### Added

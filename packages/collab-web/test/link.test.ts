@@ -3,7 +3,9 @@ import {
 	DEFAULT_RELAY_URL,
 	encodeBase64Url,
 	formatCollabLink,
+	formatLobbyLink,
 	generateRoomId,
+	lobbyRoomLink,
 	packEnvelope,
 	parseCollabLink,
 	rewriteEnvelopePeer,
@@ -35,6 +37,15 @@ it.each([
 	[`https://${CUSTOM}/r/${LEGACY}`, `wss://${CUSTOM}`],
 ])("parses %s using relay %s", (link, relay) => {
 	expect(parseCollabLink(link)).toEqual(parsed(relay));
+});
+
+it("tells a lobby's link from a session's, which it cannot be joined as", () => {
+	const lobby = formatLobbyLink(`${CUSTOM}/r/${BARE}`);
+	for (const link of [lobby, `${WRAPPER}#${lobby}`]) {
+		expect(lobbyRoomLink(link)).toBe(`${CUSTOM}/r/${BARE}`);
+		expect(parseCollabLink(link)).toHaveProperty("error");
+	}
+	expect(lobbyRoomLink(`${WRAPPER}#${CUSTOM}/r/${BARE}`)).toBeNull();
 });
 
 it("rejects insecure remote relays, bad key lengths, and invalid wrapper fragments", () => {

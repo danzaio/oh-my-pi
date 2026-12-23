@@ -1,42 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import type { GuestClient } from "../src/lib/client";
+import { installScriptedWebSocket, sockets, uninstallScriptedWebSocket } from "./helpers/scripted-socket";
 import { guestClient } from "./helpers/Ucollabweb1";
 
-const NativeWebSocket = globalThis.WebSocket;
-const sockets: ScriptedWebSocket[] = [];
 let client: GuestClient;
-
-class ScriptedWebSocket {
-	static readonly CONNECTING = 0;
-	static readonly OPEN = 1;
-	static readonly CLOSED = 3;
-	readyState = ScriptedWebSocket.CONNECTING;
-	onopen?: (event: Event) => void;
-	onclose?: (event: CloseEvent) => void;
-	onmessage?: (event: MessageEvent) => void;
-
-	constructor() {
-		sockets.push(this);
-	}
-
-	send(): void {}
-
-	open(): void {
-		this.readyState = ScriptedWebSocket.OPEN;
-		this.onopen?.(new Event("open"));
-	}
-
-	close(code = 1000, reason = "closed"): void {
-		if (this.readyState === ScriptedWebSocket.CLOSED) return;
-		this.readyState = ScriptedWebSocket.CLOSED;
-		this.onclose?.(new CloseEvent("close", { code, reason }));
-	}
-}
 
 beforeEach(() => {
 	vi.useFakeTimers();
 	vi.spyOn(Math, "random").mockReturnValue(0.5);
-	Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: ScriptedWebSocket });
+	installScriptedWebSocket();
 	client = guestClient();
 	client.connect();
 	sockets[0]!.open();
@@ -44,8 +16,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	client.close();
-	sockets.length = 0;
-	Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: NativeWebSocket });
+	uninstallScriptedWebSocket();
 	vi.restoreAllMocks();
 	vi.useRealTimers();
 });

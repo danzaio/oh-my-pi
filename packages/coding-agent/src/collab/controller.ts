@@ -1,7 +1,7 @@
 /**
  * Owns collaboration hosting for one interactive process: manual `/collab`,
- * the opt-in `collab.autoStart` policy, and room rotation when the active
- * session changes or a room ends on its own.
+ * the opt-in `collab.autoStart` policy, hosting for the `/collab all` lobby,
+ * and room rotation when the active session changes or a room ends on its own.
  *
  * Every room the relay opens for this process shares one random `instanceId`
  * and gets the next `generation`, which is what the local registry keys
@@ -12,6 +12,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { logger } from "@oh-my-pi/pi-utils";
+import { followCollabLobby } from "../daemon/modules/collab-lobby";
 import { sanitizeDisplayLine } from "../extensibility/inventory/display-text";
 import type { InteractiveModeContext } from "../modes/types";
 import { TRUNCATE_LENGTHS } from "../utils/render-utils";
@@ -19,7 +20,7 @@ import { truncateToWidth } from "../utils/text-width";
 import { CollabHost, CollabHostStoppedError, CollabRelayUnavailableError } from "./host";
 import type { CollabAccess } from "./registry";
 
-import { cfgCollabAutoStart, cfgCollabRelayUrl, cfgCollabWebUrl } from "./settings";
+import { cfgCollabAutoStart, cfgCollabWebUrl, collabRelayUrl } from "./settings";
 
 export type CollabAutoStart = "off" | CollabAccess;
 
@@ -64,6 +65,12 @@ export class CollabController {
 	#relaunchStreak = 0;
 	#lastRelaunchCauseAt: number | undefined;
 	#relaunchTimer: Timer | undefined;
+	/** The `/collab all` lobby is on: sessions are hosted for it even while auto-start is off. */
+	#lobby = false;
+	/** The room hosted only for the lobby; it ends with the lobby unless `/collab` claims it. */
+	#lobbyHost: CollabHost | undefined;
+	#unfollowLobby: (() => void) | undefined;
+	readonly #hostListeners = new Set<(host: CollabHost) => void>();
 
 	constructor(ctx: InteractiveModeContext) {
 		this.#ctx = ctx;
@@ -86,6 +93,49 @@ export class CollabController {
 		return cfgCollabAutoStart.get(this.#ctx.settings);
 	}
 
+	/** Access to host the session with on this process's own initiative. A saved `view` also caps what the lobby gets. */
+	get #policy(): CollabAutoStart {
+		const saved = this.autoStartMode;
+		return saved === "off" && this.#lobby ? "control" : saved;
+	}
+
+	/**
+	 * Call `listener` with every room installed from now on, as soon as it takes
+	 * questions. A room may open while one is already on screen: the lobby hosts
+	 * sessions that wait for their user. Returns the unsubscribe.
+	 */
+	onHost(listener: (host: CollabHost) => void): () => void {
+		this.#hostListeners.add(listener);
+		return () => {
+			this.#hostListeners.delete(listener);
+		};
+	}
+
+	/** Take part in the machine's lobby (`/collab all`) until {@link shutdown}. */
+	followLobby(): void {
+		this.#unfollowLobby ??= followCollabLobby(on => this.setLobby(on));
+	}
+
+	/**
+	 * The lobby was turned on or off. On hosts the current session and every
+	 * later one; off ends the room that was hosted only for it. A repeated `true`
+	 * changes nothing, so a session taken out with `/collab stop` stays out when
+	 * the lobby reconnects.
+	 */
+	setLobby(on: boolean): void {
+		if (this.#shutdown || this.#lobby === on) return;
+		this.#lobby = on;
+		if (on) {
+			this.#observeSessionChanges();
+			this.#reapplyPolicy(undefined);
+			return;
+		}
+		const host = this.#lobbyHost;
+		if (host && host === this.#host && this.autoStartMode === "off") {
+			this.#stopHost(host, "the computer stopped sharing its sessions").catch(err => this.#reportFailure(err));
+		}
+	}
+
 	/**
 	 * Apply `collab.autoStart` for the current session. The room object is
 	 * installed synchronously so dialogs raised before the relay connects are
@@ -101,7 +151,7 @@ export class CollabController {
 		// off: the setting is read live, so enabling it later applies to the
 		// next `/new`, `/resume`, or branch without restarting omp.
 		this.#observeSessionChanges();
-		const access = this.autoStartMode;
+		const access = this.#policy;
 		if (access === "off" || this.#shutdown || this.host || this.#ctx.collabGuest) return;
 		const started = this.#launchReporting(access, this.#stopEpoch);
 		this.#ops = this.#ops.then(() => started);
@@ -119,7 +169,7 @@ export class CollabController {
 		this.#ops = this.#ops.then(async () => {
 			if ((await restored) !== true) return;
 			if (this.#shutdown || stopEpoch !== this.#stopEpoch || this.host || this.#ctx.collabGuest) return;
-			const access = this.autoStartMode;
+			const access = this.#policy;
 			if (access !== "off") await this.#launchReporting(access, stopEpoch);
 		});
 	}
@@ -156,6 +206,8 @@ export class CollabController {
 	async start(options: CollabStartOptions): Promise<CollabHost> {
 		if (this.#shutdown) throw new CollabHostStoppedError("collab controller shut down");
 		if (this.#ctx.collabGuest) throw new CollabHostStoppedError("collab guest owns the session");
+		// Sharing this session by hand outlives the lobby that may have hosted it first.
+		this.#lobbyHost = undefined;
 		const existing = this.host;
 		if (existing && (existing.access === "control" || options.access === "view")) return existing;
 		const stopEpoch = this.#stopEpoch;
@@ -171,7 +223,7 @@ export class CollabController {
 			const current = this.host;
 			if (current && (current.access === "control" || options.access === "view")) return current;
 			if (current) await this.#stopHost(current, "restarting with control access");
-			return this.#launch(options.access, stopEpoch, options.relay);
+			return this.#launch(options.access, stopEpoch, { relay: options.relay });
 		});
 		// Report manual failures to the caller without poisoning later rotations.
 		this.#ops = started.then(
@@ -212,21 +264,12 @@ export class CollabController {
 		this.#unsubscribeSessionChange = undefined;
 		this.#unsubscribeSessionMove?.();
 		this.#unsubscribeSessionMove = undefined;
+		this.#unfollowLobby?.();
+		this.#unfollowLobby = undefined;
 		// Stop before draining the chain: a room still connecting is aborted at
 		// once instead of holding shutdown for the relay connect timeout.
 		await this.stop(reason);
 		await this.#ops;
-	}
-
-	#resolveRelayUrl(relay?: string): string {
-		const input = relay?.trim() || cfgCollabRelayUrl.get(this.#ctx.settings) || "";
-		if (!input) {
-			throw new Error(
-				"No relay configured. Set collab.relayUrl in /settings or pass one: /collab relay.example.com",
-			);
-		}
-		// Scheme-less relay args default to wss (ws:// must be spelled out for localhost).
-		return input.includes("://") ? input : `wss://${input}`;
 	}
 
 	/**
@@ -234,7 +277,11 @@ export class CollabController {
 	 * can be retained. During a session transition, wait for its final identity
 	 * and state first. Connect only after the previous room is fully gone.
 	 */
-	async #launch(access: CollabAccess, stopEpoch: number, relay?: string): Promise<CollabHost> {
+	async #launch(
+		access: CollabAccess,
+		stopEpoch: number,
+		options: { relay?: string; byPolicy?: boolean },
+	): Promise<CollabHost> {
 		if (this.#shutdown) throw new CollabHostStoppedError("collab controller shut down");
 		if (stopEpoch !== this.#stopEpoch) throw new CollabHostStoppedError("collab controller stopped");
 		// Identity cleanup callbacks can precede awaited hooks and message replacement.
@@ -248,7 +295,9 @@ export class CollabController {
 		if (this.#shutdown) throw new CollabHostStoppedError("collab controller shut down");
 		if (stopEpoch !== this.#stopEpoch) throw new CollabHostStoppedError("collab controller stopped");
 		if (this.#ctx.collabGuest) throw new CollabHostStoppedError("collab guest owns the session");
-		const relayUrl = this.#resolveRelayUrl(relay);
+		// The lobby may have closed during the transition.
+		if (options.byPolicy && this.#policy === "off") throw new CollabHostStoppedError("hosting is off");
+		const relayUrl = collabRelayUrl(this.#ctx.settings, options.relay);
 		const webUrl = cfgCollabWebUrl.get(this.#ctx.settings) || "";
 		this.#observeSessionChanges();
 		const previous = this.#host;
@@ -260,7 +309,9 @@ export class CollabController {
 			onEnded: () => this.#onHostEnded(host),
 		});
 		this.#host = host;
+		if (options.byPolicy && this.autoStartMode === "off") this.#lobbyHost = host;
 		this.#ctx.collabHost = host;
+		for (const listener of this.#hostListeners) listener(host);
 		try {
 			// A previous room may still be withdrawing subscriptions and registry
 			// state after a fatal close. Finish that before installing new taps.
@@ -288,7 +339,7 @@ export class CollabController {
 	 */
 	async #launchReporting(access: CollabAccess, stopEpoch: number): Promise<void> {
 		try {
-			await this.#launch(access, stopEpoch);
+			await this.#launch(access, stopEpoch, { byPolicy: true });
 		} catch (err) {
 			this.#reportFailure(err);
 			if (!this.#shutdown && err instanceof CollabRelayUnavailableError) this.#scheduleRelaunch(stopEpoch);
@@ -315,7 +366,7 @@ export class CollabController {
 		if (this.host) return;
 		// Stop synchronously so a room still connecting is aborted now rather than
 		// after the queued start settles; the chain then waits for that stop.
-		this.#reapplyAutoStart(previous && this.#stopHost(previous, SESSION_SWITCH_REASON));
+		this.#reapplyPolicy(previous && this.#stopHost(previous, SESSION_SWITCH_REASON));
 	}
 
 	/**
@@ -342,14 +393,14 @@ export class CollabController {
 		this.#relaunchStreak = repeated ? this.#relaunchStreak + 1 : 0;
 		this.#lastRelaunchCauseAt = now;
 		if (this.#relaunchStreak === 0) {
-			this.#reapplyAutoStart(undefined, stopEpoch);
+			this.#reapplyPolicy(undefined, stopEpoch);
 			return;
 		}
 		const delay = Math.min(RELAUNCH_BACKOFF_BASE_MS * 2 ** (this.#relaunchStreak - 1), RELAUNCH_BACKOFF_MAX_MS);
 		clearTimeout(this.#relaunchTimer);
 		this.#relaunchTimer = setTimeout(() => {
 			this.#relaunchTimer = undefined;
-			this.#reapplyAutoStart(undefined, stopEpoch);
+			this.#reapplyPolicy(undefined, stopEpoch);
 		}, delay);
 	}
 
@@ -358,12 +409,12 @@ export class CollabController {
 	 * unless shutdown, a stop after `stopEpoch` was taken, a live room, or a
 	 * guest intervened.
 	 */
-	#reapplyAutoStart(stopping: Promise<void> | undefined, stopEpoch = this.#stopEpoch): void {
+	#reapplyPolicy(stopping: Promise<void> | undefined, stopEpoch = this.#stopEpoch): void {
 		this.#ops = this.#ops
 			.then(async () => {
 				await stopping;
 				if (this.#shutdown || stopEpoch !== this.#stopEpoch || this.host || this.#ctx.collabGuest) return;
-				const access = this.autoStartMode;
+				const access = this.#policy;
 				if (access !== "off") await this.#launchReporting(access, stopEpoch);
 			})
 			.catch(err => this.#reportFailure(err));

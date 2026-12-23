@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Links from `/collab all` open a phone-friendly list of every omp session on that computer, with the ones that need you first; tap one to enter it and go back to switch.
+
+### Changed
+
+- On phones, notices now appear below the header instead of covering the composer and the answers to a question.
+- A session now reconnects as soon as you return to its tab or the network is back.
+
 ## [19.5.1] - 2026-12-11
 
 ### Fixed

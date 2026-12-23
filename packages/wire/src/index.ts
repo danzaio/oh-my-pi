@@ -11,6 +11,7 @@
  * JSON boundary and every `switch` keeps a tolerant `default:` branch.
  */
 
+import { lobbyRoomLink } from "./lobby";
 import type { RichTextPart } from "./rich-text";
 import type { TspTapeCommand } from "./tsp";
 
@@ -685,6 +686,9 @@ export function formatCollabLink(relayUrl: string, roomId: string, key: Uint8Arr
  * `{ error }` describing why the link is not usable.
  */
 export function parseCollabLink(link: string): ParsedCollabLink | { error: string } {
+	if (lobbyRoomLink(link) !== null) {
+		return { error: "This link lists every session of a computer; open it in a web browser" };
+	}
 	// Lenient input: terminals that open OSC 8 links through strict URL stacks
 	// (macOS Foundation) percent-encode the legacy second `#` to `%23`.
 	let text = link.trim().replace(/%23/gi, "#");
@@ -741,6 +745,7 @@ export type RelayControlToHost = { t: "peer-joined" | "peer-left"; peer: number 
 export type RelayControlToGuest = { t: "room-closed" };
 export type RelayControlMessage = RelayControlToHost | RelayControlToGuest;
 
+export * from "./lobby";
 export * from "./rich-text";
 export * from "./shell-trace";
 export * from "./shell-viz";

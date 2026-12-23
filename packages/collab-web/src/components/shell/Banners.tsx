@@ -5,11 +5,23 @@ export interface BannersProps {
 	phase: ConnectionPhase;
 	endedReason: string | null;
 	loading: GuestSnapshot["loading"];
+	/** The session's computer, while it is known to be offline: its name. */
+	offlineHost?: string;
 	onRejoin(): void;
-	onNewLink(): void;
+	onLeave(): void;
+	/** Where {@link onLeave} leads. */
+	leaveLabel: string;
 }
 
-export function Banners({ phase, endedReason, loading, onRejoin, onNewLink }: BannersProps): ReactNode {
+export function Banners({
+	phase,
+	endedReason,
+	loading,
+	offlineHost,
+	onRejoin,
+	onLeave,
+	leaveLabel,
+}: BannersProps): ReactNode {
 	const progress = loading && loading.total > 0 ? ` ${Math.floor((loading.received / loading.total) * 100)}%` : "";
 	if (phase === "connecting" || phase === "waiting") {
 		return (
@@ -23,7 +35,7 @@ export function Banners({ phase, endedReason, loading, onRejoin, onNewLink }: Ba
 		return (
 			<div className="sh-banner" role="status">
 				<span className="sh-banner-dot" />
-				{`Reconnecting…${progress}`}
+				{offlineHost ? `${offlineHost} is offline` : `Reconnecting…${progress}`}
 			</div>
 		);
 	}
@@ -37,8 +49,8 @@ export function Banners({ phase, endedReason, loading, onRejoin, onNewLink }: Ba
 						<button type="button" className="sh-btn sh-btn-primary" onClick={onRejoin}>
 							Rejoin
 						</button>
-						<button type="button" className="sh-btn" onClick={onNewLink}>
-							New link
+						<button type="button" className="sh-btn" onClick={onLeave}>
+							{leaveLabel}
 						</button>
 					</div>
 				</div>

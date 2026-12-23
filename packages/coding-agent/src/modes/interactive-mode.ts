@@ -6427,9 +6427,9 @@ export class InteractiveMode implements InteractiveModeContext {
 				: undefined,
 		};
 		const pending = this.#pendingPlanReview;
-		// Bind the mirror to this room and review, not a successor. Replacing its request ID on an
+		// Bind the mirror to this session's room and review, not a successor. Replacing its request ID on an
 		// edit or tier change prevents a guest approving a plan or set of choices it hasn't seen.
-		const host = this.collabHost;
+		let host = this.collabHost;
 		let guestReview: AbortController | undefined;
 		let guestApprovedContent: string | undefined;
 		const refreshGuestReview = (): void => {
@@ -6537,6 +6537,11 @@ export class InteractiveMode implements InteractiveModeContext {
 			{ slider },
 		);
 		refreshGuestReview();
+		const offHost = this.collabController.onHost(next => {
+			if (next.sessionId !== reviewSessionId) return;
+			host = next;
+			refreshGuestReview();
+		});
 		options?.onOpened?.();
 		// Handlers get their own copy so mutating the event cannot re-enable a refused choice.
 		const requestedDelivery = extensionRunner?.emit(structuredClone(request));
@@ -6546,6 +6551,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		);
 		const release = holdBlockedStatus({ state: "blocked", kind: "permission", msg: `Review plan: ${details.title}` });
 		const choice = await choicePromise.finally(() => {
+			offHost();
 			guestReview?.abort();
 			release();
 		});

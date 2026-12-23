@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added the protocol of `/collab all` lobbies: `LobbySession`, `LobbyGuestFrame`, `LobbyHostFrame`, `LobbyRefusal`, `LOBBY_PROTO`, and the link helpers `formatLobbyLink` and `lobbyRoomLink`.
+
 ## [19.8.7] - 2026-12-21
 
 ### Added

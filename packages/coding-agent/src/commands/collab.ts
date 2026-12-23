@@ -1,8 +1,9 @@
 /**
- * Discover local Collab hosts and retrieve a link on explicit request.
+ * Discover local Collab hosts, retrieve one session's link on explicit
+ * request, or share every session behind one link.
  */
 import { Args, CliUsageError, Command, Flags } from "@oh-my-pi/pi-utils/cli";
-import { runCollabLinkCommand, runCollabListCommand } from "../cli/collab-cli";
+import { runCollabAllCommand, runCollabLinkCommand, runCollabListCommand } from "../cli/collab-cli";
 import { collabHelp as commandHelp } from "../cli/command-help";
 import { CollabLinkError } from "../collab/registry";
 
@@ -11,18 +12,19 @@ export default class Collab extends Command {
 
 	static args = {
 		action: Args.string({
-			description: "list (default) or link",
+			description: "list (default), link, or all",
 			required: false,
-			options: ["list", "link"],
+			options: ["list", "link", "all"],
 		}),
 		selector: Args.string({ description: "Host instance ID or PID (link only)", required: false }),
 	};
 
 	static flags = {
 		view: Flags.boolean({
-			description: "Request a view-only link instead of control access (link only)",
+			description: "Request a view-only link instead of control access (link and all)",
 			default: false,
 		}),
+		stop: Flags.boolean({ description: "Stop sharing every session and revoke its link (all only)", default: false }),
 		json: Flags.boolean({ char: "j", description: "Emit deterministic machine-readable JSON", default: false }),
 	};
 
@@ -31,10 +33,22 @@ export default class Collab extends Command {
 		"omp collab list --json",
 		"omp collab link <instanceId|pid>",
 		"omp collab link <pid> --view",
+		"omp collab all",
+		"omp collab all --stop",
 	];
 
 	async run(): Promise<void> {
 		const { args, argv, flags } = await this.parse(Collab);
+		if (args.action === "all") {
+			if (argv.length > 1 || (flags.stop && (flags.view || flags.json))) {
+				throw new CliUsageError(
+					"collab all accepts no selector, and --stop no other flag (usage: collab all [--view] [--json] | --stop)",
+				);
+			}
+			await runCollabAllCommand({ view: flags.view, stop: flags.stop, json: flags.json });
+			return;
+		}
+		if (flags.stop) throw new CliUsageError("--stop applies to collab all only (usage: collab all --stop)");
 		if ((args.action ?? "list") === "list") {
 			if (argv.length > 1 || flags.view) {
 				throw new CliUsageError("collab list accepts no selector or --view (usage: collab list [--json])");

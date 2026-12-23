@@ -201,6 +201,25 @@
 	border-radius: 999px;
 }
 
+.sh-badge-warn {
+	color: var(--fg-inverse);
+	background: var(--warn);
+}
+
+/* Back to the lobby: full touch size without growing the header. */
+.sh-back {
+	flex: none;
+	width: 44px;
+	height: 44px;
+	margin: -7px -4px -7px -12px;
+	color: var(--fg);
+}
+
+.sh-back .sh-badge {
+	top: 5px;
+	right: 4px;
+}
+
 .sh-chip {
 	display: inline-flex;
 	align-items: center;
@@ -400,7 +419,8 @@
 	animation: pulse 1.2s ease-in-out infinite;
 }
 
-.sh-dot-ended {
+.sh-dot-ended,
+.sh-dot-offline {
 	background: var(--err);
 }
 
@@ -911,6 +931,15 @@
 		width: 34px;
 		height: 34px;
 		padding: 0;
+	}
+	.sh-ask-actions .sh-btn:not(.sh-btn-stop) {
+		width: auto;
+		padding: 0 14px;
+	}
+	/* At the foot they would cover the composer and a question's answers. */
+	.sh-toasts {
+		top: calc(var(--topbar-h) + 48px);
+		bottom: auto;
 	}
 	.sh-ask-title,
 	.sh-ask-option-label {

@@ -38,7 +38,7 @@ import { initTheme } from "../src/ui/theme/service";
 import { installInMemoryRelay, uninstallInMemoryRelay } from "./collab/helpers/in-memory-relay";
 import { createInteractiveModeContext, renderTranscript } from "./helpers/interactive-mode-context";
 import { createModeTerminal, type ModeTerminal, pressKey, renderRows } from "./helpers/mode-terminal";
-import { joinWelcomed, runDeferred, startHost } from "./helpers/tcodingagen21";
+import { defer, joinWelcomed, runDeferred, startHost } from "./helpers/tcodingagen21";
 
 const PLAN = "local://PLAN.md";
 const SONNET = "anthropic/claude-sonnet-4-5";
@@ -534,6 +534,21 @@ describe("InteractiveMode plan review rendering", () => {
 			expect(mode.planModeEnabled).toBe(true);
 			expect(prompt).not.toHaveBeenCalled();
 			expect(mode.shell.overlays.open()).toBe(false);
+		});
+
+		it("offers a review that was already open to a room that opens later", async () => {
+			await planReady("# Rollout\n\nUse two stages.");
+			const { settled } = await openReview();
+			defer(() => mode.collabController.stop("test done"));
+			const host = await mode.collabController.start({ access: "control" });
+			expect(host.inputRequired).toBe(true);
+			const writer = await joinWelcomed(host.link);
+			const { request } = await writer.expect("ui-request");
+			expect(request.title).toContain("Use two stages.");
+			writer.send({ t: "ui-response", reqId: request.reqId });
+			await settled;
+			expect(mode.shell.overlays.open()).toBe(false);
+			expect(host.inputRequired).toBe(false);
 		});
 
 		it("saves from a writer without resolving the plan or opening a local path picker", async () => {

@@ -27,6 +27,7 @@ import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import * as pluginHelpers from "@oh-my-pi/pi-coding-agent/discovery/helpers";
 import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
+import type { ExtensionUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { CfgProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/cfg-protocol";
 import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
 import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
@@ -270,10 +271,68 @@ async function autoStarted(autoStart: "view" | "control" = "control") {
 
 const autoStartFailures = (state: ControllerContextState) => state.showStatus.filter(m => /auto-start failed/.test(m));
 
+describe("machine lobby (/collab all)", () => {
+	it("hosts the session for the lobby, and only as long as it is on", async () => {
+		const { ctx } = makeControllerContext();
+		controller = new CollabController(ctx);
+		controller.setLobby(true);
+		await controller.idle();
+		expect(await hosts()).toMatchObject([{ access: "control" }]);
+		const host = ctx.collabHost!;
+
+		controller.setLobby(false);
+		expect(host.ending).toBe(true);
+		await host.stop("wait for the room to close");
+		expect(await hosts()).toEqual([]);
+	});
+
+	it.each(["collab.autoStart", "/collab"])(
+		"leaves a room opened by %s running when the lobby is turned off",
+		async by => {
+			const { ctx } = makeControllerContext({ autoStart: by === "/collab" ? "off" : "control" });
+			controller = new CollabController(ctx);
+			controller.setLobby(true);
+			await controller.idle();
+			// Hosted for the lobby first, then shared by hand too.
+			if (by === "/collab") await controller.start({ access: "control" });
+			controller.setLobby(false);
+			await controller.idle();
+			expect(ctx.collabHost?.ending).toBe(false);
+			expect(await hosts()).toMatchObject([{ generation: 1 }]);
+		},
+	);
+
+	it("keeps a session stopped by hand out until the next session", async () => {
+		const { ctx, state } = makeControllerContext();
+		controller = new CollabController(ctx);
+		controller.setLobby(true);
+		await controller.idle();
+		await controller.stop("host stopped the session");
+		// The daemon came back and reports the lobby again.
+		controller.setLobby(true);
+		await controller.idle();
+		expect(ctx.collabHost).toBeUndefined();
+
+		switchSession(state);
+		await controller.idle();
+		expect(await hosts()).toMatchObject([{ sessionId: state.sessionId }]);
+	});
+
+	it("shares a session no further than a saved view-only policy", async () => {
+		const { ctx } = makeControllerContext({ autoStart: "view" });
+		controller = new CollabController(ctx);
+		controller.setLobby(true);
+		await controller.idle();
+		expect(await hosts()).toMatchObject([{ access: "view" }]);
+	});
+});
+
 describe("interactive collaboration startup", () => {
 	let activeSettings: Settings;
 	let testSession: TestSessionContext;
 	let mode: InteractiveMode | undefined;
+	/** What tools ask the user through, once `mode` is initialized. */
+	let toolUi: ExtensionUIContext;
 	let originalProject: string;
 	const remoteHosts: CollabHost[] = [];
 
@@ -313,7 +372,10 @@ describe("interactive collaboration startup", () => {
 			quiet: true,
 			terminal: { driver: memoryTerminal({ columns, rows }).options, native: false },
 		});
-		mode = new InteractiveMode(testSession.session, "test", undefined, undefined, undefined, undefined, frame);
+		const setToolUi = (ui: ExtensionUIContext): void => {
+			toolUi = ui;
+		};
+		mode = new InteractiveMode(testSession.session, "test", setToolUi, undefined, undefined, undefined, frame);
 		await mode.init({ suppressWelcomeIntro: true, autoStartCollab });
 		return mode;
 	}
@@ -401,6 +463,18 @@ describe("interactive collaboration startup", () => {
 		// Renderer-only initialization must not disable a later explicit start.
 		await local.collabController.start({ access: "view" });
 		expect(await hosts()).toMatchObject([{ access: "view", generation: 1 }]);
+	});
+
+	it("lets a guest answer a question that was on screen before the lobby hosted the session", async () => {
+		const local = await initMode();
+		const answer = toolUi.select("Deploy now?", ["Yes", "No"]);
+		local.collabController.setLobby(true);
+		await local.collabController.idle();
+		expect(await ownHosts(local)).toMatchObject([{ inputRequired: true }]);
+		const guest = await joinAsWriter(local.collabHost!);
+		const { request } = await guest.expect("ui-request");
+		guest.send({ t: "ui-response", reqId: request.reqId, value: "No" });
+		expect(await answer).toBe("No");
 	});
 
 	it.each(["/collab", "/join"])(

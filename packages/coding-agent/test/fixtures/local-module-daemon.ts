@@ -4,20 +4,36 @@
  * process's tunnel. Real-daemon cases use `daemon-harness.ts` instead.
  */
 import type { DaemonModule, ModuleClient, ModuleContext, ModuleTunnel, ModuleUnit } from "../../src/daemon/module";
-import type { DaemonTunnel, DaemonWelcome, OpenRequest, OpenResult, UnitSnapshot } from "../../src/daemon/protocol";
+import {
+	type DaemonTunnel,
+	type DaemonWelcome,
+	GLOBAL_SCOPE,
+	type OpenRequest,
+	type OpenResult,
+	type UnitSnapshot,
+} from "../../src/daemon/protocol";
 
-// Modules driven this way use no core services.
-const CONTEXT = {} as ModuleContext;
 const SNAPSHOT = { id: "local-unit" } as UnitSnapshot;
 
 /** One macrotask: every queued tunnel delivery and its continuations have run. */
 export const delivered = (): Promise<void> => Bun.sleep(0);
 
+/** One direction of a tunnel: chunks that arrive before the reader starts wait for it. */
+interface Inbox {
+	read?: (chunk: Uint8Array) => void;
+	early: Uint8Array[];
+}
+
+function startReading(inbox: Inbox, read: (chunk: Uint8Array) => void): void {
+	inbox.read = read;
+	for (const chunk of inbox.early.splice(0)) read(chunk);
+}
+
 /** An in-memory tunnel to `unit`; returns the client's end. */
 function attachTunnel(unit: ModuleUnit, client: ModuleClient): DaemonTunnel {
 	const encoder = new TextEncoder();
-	let toUnit: ((chunk: Uint8Array) => void) | undefined;
-	let toClient: ((chunk: Uint8Array) => void) | undefined;
+	const toUnit: Inbox = { early: [] };
+	const toClient: Inbox = { early: [] };
 	let unitClosed: (() => void) | undefined;
 	let clientClosed: ((reason: string | null) => void) | undefined;
 	let open = true;
@@ -28,31 +44,33 @@ function attachTunnel(unit: ModuleUnit, client: ModuleClient): DaemonTunnel {
 		clientClosed?.(null);
 	};
 	// Asynchronous like a socket: a reply never arrives inside the send that caused it.
-	const deliver = (sink: () => ((chunk: Uint8Array) => void) | undefined, data: string | Uint8Array): boolean => {
+	const deliver = (inbox: Inbox, data: string | Uint8Array): boolean => {
 		const chunk = typeof data === "string" ? encoder.encode(data) : data;
 		queueMicrotask(() => {
-			if (open) sink()?.(chunk);
+			if (!open) return;
+			if (inbox.read) inbox.read(chunk);
+			else inbox.early.push(chunk);
 		});
 		return true;
 	};
 	const unitEnd: ModuleTunnel = {
 		client,
-		send: data => deliver(() => toClient, data),
+		send: data => deliver(toClient, data),
 		drained: () => Promise.resolve(),
 		start(onData, onClose) {
-			toUnit = onData;
 			unitClosed = onClose;
+			startReading(toUnit, onData);
 		},
 		close,
 	};
 	void unit.attach(unitEnd, undefined);
 	return {
 		unit: SNAPSHOT,
-		send: data => deliver(() => toUnit, data),
+		send: data => deliver(toUnit, data),
 		drained: () => Promise.resolve(),
 		start(onData, onClose) {
-			toClient = onData;
 			clientClosed = onClose;
+			startReading(toClient, onData);
 		},
 		close,
 		ref() {},
@@ -67,8 +85,14 @@ export class LocalModuleDaemon {
 	readonly tunnels: DaemonTunnel[] = [];
 	/** The live unit; a promise so concurrent opens share one. */
 	#unit: Promise<ModuleUnit> | undefined;
+	readonly #context: ModuleContext;
 
-	constructor(readonly module: DaemonModule) {
+	/** `context`: the core services the module uses. */
+	constructor(
+		readonly module: DaemonModule,
+		context: Partial<ModuleContext> = {},
+	) {
+		this.#context = context as ModuleContext;
 		this.welcome = {
 			v: 1,
 			daemon: { pid: process.pid, build: "test", startedAt: 0 },
@@ -79,7 +103,7 @@ export class LocalModuleDaemon {
 	async open(request: OpenRequest): Promise<OpenResult> {
 		const created = this.#unit === undefined;
 		this.#unit ??= Promise.resolve(
-			this.module.open(CONTEXT, {
+			this.module.open(this.#context, {
 				unitId: SNAPSHOT.id,
 				scope: request.scope,
 				key: request.key,
@@ -87,11 +111,21 @@ export class LocalModuleDaemon {
 				client: { connectionId: "opener", pid: process.pid, build: "test" },
 			}),
 		);
-		await this.#unit;
+		await (
+			await this.#unit
+		).ready;
 		return { unit: SNAPSHOT, lease: `lease-${this.tunnels.length}`, created };
 	}
 
 	async release(): Promise<void> {}
+
+	/** A `call` op naming the unit, opened first when there is none. */
+	async call<T>(method: string, params?: unknown): Promise<T> {
+		await this.open({ kind: this.module.kind, scope: GLOBAL_SCOPE, key: "called" });
+		const client: ModuleClient = { connectionId: "caller", pid: process.pid, build: "test" };
+		const unit = { snapshot: SNAPSHOT, unit: await this.#unit! };
+		return (await this.module.call!(this.#context, method, params, client, unit)) as T;
+	}
 
 	async attach(): Promise<DaemonTunnel> {
 		if (!this.#unit) throw new Error("attach before open");

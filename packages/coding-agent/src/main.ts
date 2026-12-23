@@ -891,6 +891,8 @@ async function runInteractiveMode(
 		}
 		// Guest mutations stay gated through setup dialogs and replay; only a successful startup opens the room.
 		mode.collabController.startupComplete();
+		// Under the test runner the daemon would be the user's own.
+		if (!isBunTestRuntime()) mode.collabController.followLobby();
 	} catch (error) {
 		// Init publishes before startup dialogs: withdraw the room before restoring the terminal.
 		try {

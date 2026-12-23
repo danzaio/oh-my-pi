@@ -4,10 +4,13 @@ import { APP_NAME, errorMessage, formatAge } from "@oh-my-pi/pi-utils";
 import { formatKeyHint } from "../ui/keys/hints";
 import { CollabGuestLink } from "../collab/guest";
 import type { CollabHost } from "../collab/host";
+import { lobbyWebLink } from "../collab/lobby";
 import { type CollabHostSnapshot, listCollabHosts } from "../collab/registry";
+import { cfgCollabWebUrl, collabRelayUrl } from "../collab/settings";
 import { settings } from "../config/settings";
 import { parseExportArgs } from "../export/html/args";
 import { shareSession } from "../export/share";
+import { startCollabLobby, stopCollabLobby } from "../daemon/modules/collab-lobby";
 import type { InteractiveModeContext } from "../modes/types";
 import { feedback } from "../modes/view-model/chrome/status-notice";
 import type { AgentSession } from "../session/agent-session";
@@ -59,11 +62,65 @@ function showCollabLink(ctx: InteractiveModeContext, host: CollabHost, heading: 
 		),
 	].join("\n");
 	ctx.showStatus(hint, { dim: false });
+	presentQrCode(ctx, webLink);
+}
+
+function presentQrCode(ctx: InteractiveModeContext, webLink: string): void {
 	try {
 		ctx.present(() => CollabQrCode({ url: webLink }));
 	} catch (err) {
 		ctx.showError(`Failed to render collab QR code: ${errorMessage(err)}`);
 	}
+}
+
+/** `/collab all [view|stop]`: one link that lists every interactive session on this machine. */
+async function handleCollabAll(ctx: InteractiveModeContext, args: string): Promise<void> {
+	const { verb, rest } = parseSubcommand(args);
+	if (rest || !["", "view", "stop"].includes(verb)) {
+		ctx.showError("Usage: /collab all [view|stop]");
+		return;
+	}
+	if (verb === "stop") {
+		try {
+			const stopped = await stopCollabLobby();
+			ctx.showStatus(
+				stopped ? "Stopped sharing all sessions; the link no longer works" : "Not sharing all sessions",
+			);
+		} catch (err) {
+			ctx.showError(`Failed to stop sharing all sessions: ${errorMessage(err)}`);
+		}
+		return;
+	}
+	const view = verb === "view";
+	let webLink: string;
+	let relayConnected: boolean;
+	try {
+		const lobby = await startCollabLobby(collabRelayUrl(ctx.settings));
+		webLink = lobbyWebLink(lobby.config, view ? "view" : "control", cfgCollabWebUrl.get(ctx.settings) || "");
+		relayConnected = lobby.relayConnected;
+	} catch (err) {
+		ctx.showError(`Failed to share all sessions: ${errorMessage(err)}`);
+		return;
+	}
+	// The lobby hosts a session once; asking again brings back one taken out with `/collab stop`.
+	ctx.collabController.autoStart();
+	const theme = currentTheme();
+	const hint = [
+		`${collabBrowserLink(webLink, "Open in browser")}  ${theme.fg("success", "Sharing every omp session on this computer")}`,
+		` ${bullet()} ${theme.fg("muted", "Scan the code with your phone, or open:")} ${collabBrowserLink(webLink)}`,
+		` ${bullet()} ${theme.fg("muted", "New sessions join on their own. Turn it off, link included:")} /collab all stop`,
+		...(relayConnected
+			? []
+			: [theme.fg("warning", "The relay is unreachable right now; retrying in the background.")]),
+		theme.fg(
+			"dim",
+			view
+				? "Anyone with this link can watch every session but cannot prompt an agent."
+				: "Anyone with the link can read and prompt every session. Read-only link: /collab all view",
+		),
+	].join("\n");
+	ctx.showStatus(hint, { dim: false });
+	presentQrCode(ctx, webLink);
 }
 
 /** `/collab list` rows: registry strings come from other processes, so each is sanitized and width-bounded. */
@@ -325,9 +382,10 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 		name: "collab",
 		icon: "broadcast",
 		description: "Share this session live via a relay",
-		inlineHint: "[start|view|list|stop|status] [relayUrl]",
+		inlineHint: "[start|view|all|list|stop|status] [relayUrl]",
 		subcommands: subcommands({
 			view: "Share a read-only link (guests can watch, not prompt)",
+			all: ["Share every session on this computer with one link, for your phone", "[view|stop]"],
 			list: "List active local Collab hosts (no links; use `omp collab link`)",
 			status: "Show link + participants",
 			stop: "Stop sharing",
@@ -383,6 +441,10 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 				}
 				if (hosts.length === 0) ctx.showStatus("No active Collab hosts");
 				else ctx.showStatus(formatCollabHosts(hosts), { dim: false });
+				return;
+			}
+			if (verb === "all") {
+				await handleCollabAll(ctx, rest);
 				return;
 			}
 			if (ctx.collabGuest) {

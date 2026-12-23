@@ -2,6 +2,7 @@
 import type { DaemonModule } from "../module";
 import { agentsModule } from "./agents";
 import { blobModule } from "./blob";
+import { collabLobbyModule } from "./collab-lobby";
 import { disasmModule } from "./disasm";
 import { inferModule } from "./infer";
 import { judgmentModule } from "./judgment";
@@ -30,4 +31,5 @@ export const DAEMON_MODULES: readonly DaemonModule[] = [
 	perfModule,
 	judgmentModule,
 	sessionLeasesModule,
+	collabLobbyModule,
 ];

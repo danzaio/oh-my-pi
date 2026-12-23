@@ -1,5 +1,5 @@
 import type { SessionHeader, SessionState } from "@oh-my-pi/pi-wire";
-import { LogOut, PanelRight } from "lucide-react";
+import { ChevronLeft, LogOut, PanelRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { memo } from "react";
 import type { ConnectionPhase } from "../../lib/client";
@@ -24,6 +24,13 @@ export interface HeaderBarProps {
 	railOpen: boolean;
 	onToggleRail(): void;
 	onLeave(): void;
+	/** Shown while the session has no name of its own. */
+	untitled: string;
+	/**
+	 * Set for a session entered from a lobby: leaving goes back to the list of
+	 * sessions, of which this many others wait for an answer.
+	 */
+	lobbyAttention?: number;
 }
 
 /** Memoized on its snapshot fields, so streaming frames that leave them untouched skip it. */
@@ -36,8 +43,10 @@ export const HeaderBar = memo(function HeaderBar({
 	railOpen,
 	onToggleRail,
 	onLeave,
+	untitled,
+	lobbyAttention,
 }: HeaderBarProps): ReactNode {
-	const title = header?.title ?? state?.sessionName ?? "session";
+	const title = header?.title ?? state?.sessionName ?? untitled;
 	const usage = state?.contextUsage;
 	let pct: number | null = null;
 	if (usage) {
@@ -51,10 +60,25 @@ export const HeaderBar = memo(function HeaderBar({
 	return (
 		<header className="sh-header">
 			<div className="sh-header-left">
-				<span className="sh-brand" aria-label="omp collab">
-					<OmpMark />
-					<span className="sh-brand-slash">/</span>
-				</span>
+				{lobbyAttention === undefined ? (
+					<span className="sh-brand" aria-label="omp collab">
+						<OmpMark />
+						<span className="sh-brand-slash">/</span>
+					</span>
+				) : (
+					<button
+						type="button"
+						className="sh-btn sh-btn-icon sh-back"
+						onClick={onLeave}
+						title="all sessions"
+						aria-label={
+							lobbyAttention > 0 ? `all sessions, ${lobbyAttention} waiting for an answer` : "all sessions"
+						}
+					>
+						<ChevronLeft size={20} />
+						{lobbyAttention > 0 && <span className="sh-badge sh-badge-warn">{lobbyAttention}</span>}
+					</button>
+				)}
 				<span className="sh-title" title={title}>
 					{title}
 				</span>
@@ -70,7 +94,11 @@ export const HeaderBar = memo(function HeaderBar({
 					{PHASE_LABEL[phase]}
 				</span>
 				{readOnly && (
-					<span className="sh-chip" title="you joined with a read-only link — watching only">
+					// Beside a lobby session's title a phone has no room for it; the composer says it too.
+					<span
+						className={lobbyAttention === undefined ? "sh-chip" : "sh-chip sh-chip-meta"}
+						title="you joined with a read-only link — watching only"
+					>
 						read-only
 					</span>
 				)}
@@ -100,7 +128,8 @@ export const HeaderBar = memo(function HeaderBar({
 						))}
 					</span>
 				)}
-				<ThemeToggle />
+				{/* The lobby's list has its own; here the title needs the room. */}
+				{lobbyAttention === undefined && <ThemeToggle />}
 				<button
 					type="button"
 					className={railOpen ? "sh-btn sh-btn-icon sh-btn-on" : "sh-btn sh-btn-icon"}
@@ -110,9 +139,11 @@ export const HeaderBar = memo(function HeaderBar({
 					<PanelRight size={14} />
 					{subCount > 0 && <span className="sh-badge">{subCount}</span>}
 				</button>
-				<button type="button" className="sh-btn sh-btn-icon" onClick={onLeave} title="leave session">
-					<LogOut size={14} />
-				</button>
+				{lobbyAttention === undefined && (
+					<button type="button" className="sh-btn sh-btn-icon" onClick={onLeave} title="leave session">
+						<LogOut size={14} />
+					</button>
+				)}
 			</div>
 		</header>
 	);

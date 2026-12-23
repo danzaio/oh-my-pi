@@ -37,11 +37,37 @@ The guest's previous session is restored on `/leave` (or when the host stops).
 | `/collab view [relay]` | Start read-only sharing, or print the existing room's read-only link/QR             |
 | `/collab status`       | Show link + participants                                                            |
 | `/collab stop`         | Stop sharing                                                                        |
+| `/collab all [view]`   | Share every omp session on this computer behind one link/QR, for a phone            |
+| `/collab all stop`     | Stop sharing every session and revoke that link                                     |
 | `/collab list`         | List every active local Collab host (no links)                                      |
 | `/join <link>`         | Join a shared session as a guest                                                    |
 | `/leave`               | Leave (guest) or stop sharing (host)                                                |
 
 `/collab start [relay]` is also accepted. Passing a relay while a reusable room is active does not move that room to another relay; stop it first to change the relay.
+
+### Every session behind one link
+
+`/collab all` prints one browser link and QR code for the whole computer. Open it on a phone and it lists every interactive omp session running there, live: the ones waiting for an answer first, then the working ones, then the idle ones. Tap a session to watch it, prompt it, or answer its question or approval; go back to pick another. The badge on the back button counts the other sessions that need you.
+
+- **Sessions join by themselves.** Every open session, and every one you start later, is hosted while this is on. `/new` and `/resume` are followed in place. `/collab stop` takes one session out until it changes to another conversation or you run `/collab all` in it again.
+- **The link stays valid until you turn it off.** It survives closing omp, restarting it, and rebooting: with no omp running the page says the computer is offline and picks up when omp is back, so you can bookmark it. `/collab all stop` revokes it, and the next `/collab all` makes a new one.
+- **Turning it off ends only what it started.** A session you shared with `/collab`, or that `collab.autoStart` hosts, keeps its own room.
+- **Access.** The link lets its holder prompt every session. `/collab all view` prints a second link that can only watch. A saved `collab.autoStart` of `view` keeps this computer's sessions view-only for both.
+
+The same from a shell:
+
+```
+omp collab all          # turn it on and print the full-control link and QR code
+omp collab all --view   # turn it on and print the view-only link
+omp collab all --json   # {"version": 1, "url", "relayConnected"}
+omp collab all --stop   # turn it off and revoke its links
+```
+
+It uses `collab.relayUrl`; running it again under another relay moves everything there and replaces the links. Closed sessions are not listed, and the page cannot start new ones.
+
+Behind the link is a room of its own, the lobby, encrypted like any other: the relay sees neither the list nor the links in it. The lobby holds no session data. When you open a session, it asks that session's process for a link through the local registry, exactly as `omp collab link` does, and your browser joins that room directly. A view-only guest is only ever given view-only links.
+
+Unlike the links of single sessions, the lobby's room key and write token are stored on disk, because the link has to outlive every process: in `~/.omp/run/daemon/modules/collab-lobby/lobby.json`, until `/collab all stop` deletes it. On macOS/Linux only you can read that file; on Windows it inherits the configuration root's ACL. Treat the full link like a password to every session on the computer.
 
 ### Sharing every session automatically
 
@@ -108,6 +134,8 @@ https://web-host[:port][/<path>]/#<relay-link>                   → browser UI 
 https://web.example/collab/#relay.example.com/r/<roomId>.<key>   → web UI and relay on different hosts
 ```
 
+A link from `/collab all` puts `all=` before the relay link in the fragment (`https://web.example/#all=<link>`). It opens in a browser only: `/join` refuses it, as it names no single session.
+
 `<link>` / `<relay-link>` are parsed recursively as any accepted link above. For `http(s)` browser wrappers with a parseable fragment, the fragment wins before the HTTP host/path are treated as a relay. This lets `https://web.example/collab/#relay.example.com/r/<roomId>.<key>` open the web UI at `web.example` while joining `wss://relay.example.com/r/<roomId>`. If the fragment is not a complete collab link, parsing falls back to the legacy direct relay form, so `https://relay.example.com/r/<roomId>#<key>` still means relay `relay.example.com`.
 
 The trailing `.<key>` or `#<key>` part is the room secret, base64url-encoded, in one of two strengths:
@@ -137,7 +165,7 @@ Guests with a full link can:
 - prompt the agent (rendered with their name badge on every participant's transcript; the LLM sees the prompt text verbatim — names are display-only),
 - interrupt the agent (Esc),
 - use [Agent Hub](./agent-hub.md) against the host's subagents: live table and progress, chat (steers the host's subagent), kill, revive, and transcript viewing (fetched from the host on demand).
-- answer host interactive `select` and `editor` requests. The host broadcasts each pending request only to writable guests; the first submitted or cancelled response settles it and dismisses the other presentations.
+- answer host interactive `select` and `editor` requests. The host broadcasts each pending request only to writable guests; the first submitted or cancelled response settles it and dismisses the other presentations. A question already on screen when its session starts being shared reaches guests too.
 
 Guests with a view-only link can read everything live — back-transcript, streaming text, tool cards, subagent transcripts — but the host rejects prompting, interrupting, and agent control from them.
 
@@ -185,6 +213,8 @@ The relay is a small content-blind Go service. It keeps no state beyond live con
 - [`src/collab/host.ts`](../packages/coding-agent/src/collab/host.ts), [`guest.ts`](../packages/coding-agent/src/collab/guest.ts) — authoritative host and local replica
 - [`src/collab/protocol.ts`](../packages/coding-agent/src/collab/protocol.ts), [`crypto.ts`](../packages/coding-agent/src/collab/crypto.ts), [`relay-client.ts`](../packages/coding-agent/src/collab/relay-client.ts) — frames, links, encryption, and transport
 - [`src/collab/registry.ts`](../packages/coding-agent/src/collab/registry.ts) — private local host discovery
+- [`src/collab/lobby.ts`](../packages/coding-agent/src/collab/lobby.ts), [`src/daemon/modules/collab-lobby.ts`](../packages/coding-agent/src/daemon/modules/collab-lobby.ts) — the room behind `/collab all`, and the daemon module that keeps it open
+- [`packages/wire/src/lobby.ts`](../packages/wire/src/lobby.ts) — its frames and link form
 - [`src/collab/settings.ts`](../packages/coding-agent/src/collab/settings.ts) — `collab.*` defaults
 - [`packages/collab-web`](../packages/collab-web/) — browser guest and local development relay
 

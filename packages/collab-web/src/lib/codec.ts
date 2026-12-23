@@ -7,7 +7,7 @@
  */
 import { openText, sealText } from "@oh-my-pi/pi-utils/aes-gcm";
 import { asStrictBytes } from "@oh-my-pi/pi-utils/bytes";
-import type { WireFrame } from "@oh-my-pi/pi-wire";
+import type { LobbyGuestFrame, LobbyHostFrame, WireFrame } from "@oh-my-pi/pi-wire";
 
 const AES_ALGORITHM = "AES-GCM";
 const KEY_LENGTH = 32;
@@ -25,11 +25,14 @@ export function importRoomKey(raw: Uint8Array): Promise<CryptoKey> {
 	return crypto.subtle.importKey("raw", asStrictBytes(raw), AES_ALGORITHM, false, ["encrypt", "decrypt"]);
 }
 
-export async function seal(key: CryptoKey, frame: WireFrame): Promise<Uint8Array> {
+/** Everything sealed on a relay: session frames and lobby frames. */
+export type SealedFrame = WireFrame | LobbyGuestFrame | LobbyHostFrame;
+
+export async function seal(key: CryptoKey, frame: SealedFrame): Promise<Uint8Array> {
 	return sealText(key, JSON.stringify(frame));
 }
 
-/** Inverse of {@link seal}. Throws on auth failure or malformed input. */
-export async function open(key: CryptoKey, data: Uint8Array): Promise<WireFrame> {
-	return JSON.parse(await openText(key, data)) as WireFrame;
+/** Inverse of {@link seal}; the caller names the frames its room carries. Throws on auth failure or malformed input. */
+export async function open<Frame extends SealedFrame = WireFrame>(key: CryptoKey, data: Uint8Array): Promise<Frame> {
+	return JSON.parse(await openText(key, data)) as Frame;
 }

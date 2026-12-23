@@ -209,6 +209,11 @@ export class GuestClient {
 		}
 	}
 
+	/** The page came back to the foreground, or the network did: reconnect now if a retry is pending. */
+	wake(): void {
+		this.#socket.retryNow();
+	}
+
 	close(): void {
 		this.#clearWelcomeTimer();
 		this.#clearSnapshotProgressTimer();
