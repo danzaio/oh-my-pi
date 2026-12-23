@@ -15,6 +15,7 @@ import type { UsageLimit, UsageProvider, UsageReport } from "@oh-my-pi/pi-ai/usa
 import { alibabaTokenPlanUsageProvider } from "@oh-my-pi/pi-ai/usage/alibaba-token-plan";
 import * as claudeUsage from "@oh-my-pi/pi-ai/usage/claude";
 import { googleAiUltraUsageProvider } from "@oh-my-pi/pi-ai/usage/google-ai-ultra";
+import { openaiCodexUsageProvider } from "@oh-my-pi/pi-ai/usage/openai-codex";
 import { stencilUsageProvider } from "@oh-my-pi/pi-ai/usage/stencil";
 import { serializeAlibabaTokenPlanCredential } from "@oh-my-pi/pi-catalog/wire/alibaba-token-plan";
 
@@ -541,6 +542,36 @@ describe("AuthStorage usage cache: explicit invalidation", () => {
 		await poll();
 		expect(calls).toBe(4);
 		expect(storage.usage.authRejection("opencode-go", 4)).toBeUndefined();
+	});
+
+	it("keeps a usage rejection through a timeout after restart, but not past a successful probe", async () => {
+		const provider = openaiCodexUsageProvider;
+		let status: number | "timeout" = 401;
+		const usageFetch = routedFetch(url => {
+			if (!url.pathname.endsWith("/wham/usage")) return Response.json({});
+			if (status === "timeout") throw new DOMException("Timed out", "TimeoutError");
+			return Response.json({ plan_type: "plus" }, { status });
+		});
+		const row = { ...oauthRow(1, "a@example.com"), provider: provider.id };
+		const { store, storage: first } = await setup({ provider, usageFetch }, [row]);
+		await first.usage.reports();
+		expect(first.usage.authRejection(provider.id, 1)).toBe(401);
+		close(first);
+
+		expireCachePayloads(store);
+		status = "timeout";
+		const storage = await open(store, { provider, usageFetch });
+		expect(await storage.usage.reports()).toEqual([]);
+		expect(storage.usage.authRejection(provider.id, 1)).toBe(401);
+
+		expireCachePayloads(store);
+		status = 200;
+		expect(await storage.usage.reports()).toHaveLength(1);
+		expect(storage.usage.authRejection(provider.id, 1)).toBeUndefined();
+		await storage.usage.invalidate(provider.id);
+		status = 503;
+		expect(await storage.usage.reports()).toEqual([]);
+		expect(storage.usage.authRejection(provider.id, 1)).toBeUndefined();
 	});
 
 	it("shares an in-flight failure across invalidation and concurrent usage consumers", async () => {

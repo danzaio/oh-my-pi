@@ -614,6 +614,8 @@ export class UsageService implements UsageApi {
 					expiresAt: completedAt + Math.max(pollFloor, ttlMs * (1 - Math.random() * 0.25)),
 					refreshNotBefore: pollFloor > 0 ? completedAt + pollFloor : undefined,
 				});
+				// Retire the rejection even if a manual refresh later drops this report.
+				if (failure?.value != null) this.#deps.cache.set(failureKey, { value: null, expiresAt: 0 });
 				this.#recordUsageHistory(request, report);
 				return report;
 			}
@@ -633,9 +635,10 @@ export class UsageService implements UsageApi {
 			// A confirmed reset is the exception: the old failure cannot suppress
 			// the first post-reset probe.
 			if (recoveryEpoch === this.#deps.cache.recoveryEpoch(request.provider)) {
-				// The cooldown owns its reason. A subsequent process can explain a cached
-				// rejection without resolving the stored reference again for display.
-				this.#deps.cache.set(failureKey, { value: result, expiresAt: coolDown });
+				// A timeout or 5xx says nothing about an earlier rejection. Another
+				// process may have cleared it while this probe was in flight.
+				const reason = result ?? this.#deps.cache.get<number | null>(failureKey)?.value ?? null;
+				this.#deps.cache.set(failureKey, { value: reason, expiresAt: coolDown });
 			}
 			if (!invalidated) this.#deps.cache.set(cacheKey, { value: lastGood, expiresAt: coolDown });
 			return lastGood;
